@@ -10,7 +10,7 @@ use crate::utils::pulse_command;
 
 /// Começa a capturar o que a saída padrão toca; cada espectro novo (dBFS por bin) chega pelo canal.
 pub fn start() -> Result<Receiver<Vec<f32>>> {
-    // @DEFAULT_MONITOR@ acompanha a saída padrão, Bluetooth incluído, já depois do equalizador.
+    // @DEFAULT_MONITOR@ acompanha a saída padrão, Bluetooth incluído; com o equalizador ligado, o WirePlumber pega a entrada dele.
     let mut child = pulse_command("parec")
         .args(["-d", "@DEFAULT_MONITOR@"])
         .stdout(Stdio::piped())

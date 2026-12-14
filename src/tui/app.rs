@@ -33,6 +33,8 @@ pub struct App {
     pub gains: Vec<f32>,
     pub band: usize,
     pub eq_on: bool,
+    /// Liga/desliga pedido e ainda não visto no disco.
+    eq_pending: bool,
     equalizer: Equalizer,
     pub focus: Focus,
     /// Frequência sendo digitada.
@@ -45,7 +47,7 @@ pub struct App {
 
 impl App {
     pub fn new(frames: Receiver<Vec<f32>>) -> Self {
-        let (gains, eq_on) = (eq::load_gains(), eq::is_enabled());
+        let gains = eq::load_gains();
         Self {
             frames,
             last_tick: Instant::now(),
@@ -54,10 +56,11 @@ impl App {
             cursor_hz: DEFAULT_CURSOR_HZ,
             tone: None,
             tone_db: TONE_DEFAULT_DB,
-            equalizer: Equalizer::spawn(eq_on, gains.clone()),
+            equalizer: Equalizer::spawn(gains.clone()),
             gains,
             band: 0,
-            eq_on,
+            eq_on: eq::is_enabled(),
+            eq_pending: false,
             focus: Focus::Spectrum,
             input: None,
             error: None,
@@ -92,6 +95,13 @@ impl App {
         }
         if let Ok(error) = self.equalizer.errors.try_recv() {
             self.error = Some(error);
+            self.eq_pending = false;
+        }
+        // Acompanha o disco: outra janela do pfrequa pode ter ligado ou desligado.
+        let on_disk = eq::is_enabled();
+        if !self.eq_pending || on_disk == self.eq_on {
+            self.eq_on = on_disk;
+            self.eq_pending = false;
         }
     }
 
@@ -182,6 +192,7 @@ impl App {
 
     fn toggle_eq(&mut self) {
         self.eq_on = !self.eq_on;
+        self.eq_pending = true;
         self.equalizer.set_enabled(self.eq_on);
     }
 }

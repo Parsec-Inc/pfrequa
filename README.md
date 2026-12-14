@@ -28,9 +28,9 @@ pfrequa
 
 ## Como funciona
 
-- A captura usa `parec` no monitor da saída padrão (`@DEFAULT_MONITOR@`). Então o espectro mostra o que você ouve, já com o equalizador aplicado.
+- A captura usa `parec` no monitor da saída padrão (`@DEFAULT_MONITOR@`). Com o equalizador ligado, o WirePlumber passa a captura pela entrada dele, então o espectro mostra o som antes do equalizador.
 - O tom é tocado com o `pacat`.
-- O equalizador é um *filter-chain* do PipeWire. Ele fica em `~/.config/pipewire/filter-chain.conf.d/pfrequa-eq.conf`, que também guarda os ganhos.
+- O equalizador é um *filter-chain* do PipeWire em `~/.config/pipewire/filter-chain.conf.d/pfrequa-eq.conf`: o arquivo existir é o que o liga. Os ganhos ficam em `~/.config/pfrequa/gains`.
 - `e` habilita ou desabilita o `filter-chain.service` do usuário. Como é um filtro inteligente do WirePlumber, ele entra na frente da saída padrão e acompanha a troca de fone.
 - Mudar um ganho aplica na hora com `pw-cli set-param`, sem reiniciar nada.
 

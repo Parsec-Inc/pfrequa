@@ -103,35 +103,30 @@ enum Request {
     Enabled(bool),
 }
 
-/// Estado que a thread do equalizador mantém em disco e no PipeWire.
-struct State {
-    on: bool,
-    gains: Vec<f32>,
+/// Grava os ganhos; com o equalizador ligado, atualiza a configuração e aplica ao vivo.
+fn apply_gains(gains: &[f32]) -> Result<()> {
+    let path = gains_path().context("sem $HOME para salvar o equalizador")?;
+    let text: String = gains.iter().map(|gain| format!("{gain:.1}\n")).collect();
+    write_atomic(&path, &text).with_context(|| format!("não consegui gravar {}", path.display()))?;
+    // O disco decide se está ligado: outra janela do pfrequa pode ter ligado ou desligado.
+    if !is_enabled() {
+        return Ok(());
+    }
+    let conf = conf_path().context("sem $HOME para salvar o equalizador")?;
+    write_atomic(&conf, &render(gains)).with_context(|| format!("não consegui gravar {}", conf.display()))?;
+    run("pw-cli", &["set-param", EQ_NODE, "Props", &props(gains)]).context("não consegui aplicar o ganho")
 }
 
-impl State {
-    /// Grava ganhos e configuração; reinicia o serviço se ligou ou desligou, senão aplica ao vivo.
-    fn sync(&self, toggled: bool) -> Result<()> {
-        let gains_path = gains_path().context("sem $HOME para salvar o equalizador")?;
-        let text: String = self.gains.iter().map(|gain| format!("{gain:.1}\n")).collect();
-        write_atomic(&gains_path, &text).with_context(|| format!("não consegui gravar {}", gains_path.display()))?;
-        let conf = conf_path().context("sem $HOME para salvar o equalizador")?;
-        if self.on {
-            write_atomic(&conf, &render(&self.gains)).with_context(|| format!("não consegui gravar {}", conf.display()))?;
-        } else if conf.exists() {
-            std::fs::remove_file(&conf).with_context(|| format!("não consegui apagar {}", conf.display()))?;
-        }
-        if toggled {
-            if self.on {
-                run("systemctl", &["--user", "enable", EQ_SERVICE])?;
-            }
-            run("systemctl", &["--user", "restart", EQ_SERVICE])
-        } else if self.on {
-            run("pw-cli", &["set-param", EQ_NODE, "Props", &props(&self.gains)]).context("não consegui aplicar o ganho")
-        } else {
-            Ok(())
-        }
+/// Cria ou apaga a configuração e reinicia o serviço para valer.
+fn apply_enabled(on: bool, gains: &[f32]) -> Result<()> {
+    let conf = conf_path().context("sem $HOME para salvar o equalizador")?;
+    if on {
+        write_atomic(&conf, &render(gains)).with_context(|| format!("não consegui gravar {}", conf.display()))?;
+        run("systemctl", &["--user", "enable", EQ_SERVICE])?;
+    } else if conf.exists() {
+        std::fs::remove_file(&conf).with_context(|| format!("não consegui apagar {}", conf.display()))?;
     }
+    run("systemctl", &["--user", "restart", EQ_SERVICE])
 }
 
 /// Thread que grava e aplica o equalizador, sempre com o pedido mais recente.
@@ -141,23 +136,27 @@ pub struct Equalizer {
 }
 
 impl Equalizer {
-    pub fn spawn(on: bool, gains: Vec<f32>) -> Self {
+    pub fn spawn(gains: Vec<f32>) -> Self {
         let (sender, requests) = mpsc::channel();
         let (error_sender, errors) = mpsc::channel();
         std::thread::spawn(move || {
-            let mut state = State { on, gains };
+            let mut gains = gains;
             while let Ok(first) = requests.recv() {
-                let mut toggled = false;
+                let (mut new_gains, mut enabled) = (None, None);
                 for request in std::iter::once(first).chain(requests.try_iter()) {
                     match request {
-                        Request::Gains(gains) => state.gains = gains,
-                        Request::Enabled(on) => {
-                            toggled |= on != state.on;
-                            state.on = on;
-                        }
+                        Request::Gains(requested) => new_gains = Some(requested),
+                        Request::Enabled(on) => enabled = Some(on),
                     }
                 }
-                if let Err(error) = state.sync(toggled) {
+                let changed_gains = new_gains.is_some();
+                gains = new_gains.unwrap_or(gains);
+                let result = match enabled {
+                    // A configuração nova já leva os ganhos; só falta salvá-los.
+                    Some(on) => apply_enabled(on, &gains).and_then(|()| if changed_gains { apply_gains(&gains) } else { Ok(()) }),
+                    None => apply_gains(&gains),
+                };
+                if let Err(error) = result {
                     let _ = error_sender.send(format!("{error:#}"));
                 }
             }
