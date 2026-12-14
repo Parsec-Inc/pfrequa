@@ -12,8 +12,8 @@ use crate::constants::FRAME;
 use app::App;
 
 /// Abre a interface até o usuário sair.
-pub fn run() -> Result<()> {
-    let mut app = App::new(capture::start()?);
+pub fn run(spl_full_scale: f32) -> Result<()> {
+    let mut app = App::new(capture::start()?, spl_full_scale);
     // ratatui::init também restaura o terminal em panic.
     let mut terminal = ratatui::init();
     let result = execute!(std::io::stdout(), EnableMouseCapture).map_err(Into::into).and_then(|_| event_loop(&mut terminal, &mut app));

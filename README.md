@@ -3,6 +3,7 @@
 Mostra ao vivo quais frequências o PC está tocando (todo o som, inclusive no fone Bluetooth), toca um tom em qualquer frequência e equaliza o som do sistema inteiro.
 
 - **Espectro** de 20 Hz a 20 kHz, com escala em dBFS (0 é o máximo do sinal digital), a frequência mais alta do momento, a nota mais próxima e o nível.
+- **Escuta**: estimativa de quantos dB SPL chegam ao ouvido, pelo nível médio do som e pelo volume do sistema. Fica vermelha acima de 85 dB SPL. É só uma estimativa (erra por uns 10 dB); calibre com `--spl-full-scale`.
 - **Cursor**: mostra o nível exato (dBFS) de uma frequência. Com `t`, toca um tom nela pela saída padrão.
 - **Equalizador** de 10 bandas (31 Hz a 16 kHz, ±12 dB) para todo o PC. Fica ligado com o pfrequa fechado e depois de reiniciar.
 
@@ -10,7 +11,10 @@ Mostra ao vivo quais frequências o PC está tocando (todo o som, inclusive no f
 
 ```sh
 pfrequa
+pfrequa --spl-full-scale 95   # calibra a estimativa de escuta para o seu fone
 ```
+
+A estimativa supõe que o fone produz 100 dB SPL com o sinal no máximo e o volume em 100%. Se tiver um medidor de nível sonoro (ou um app de decibelímetro no celular encostado no fone), toque algo, compare e ajuste o `--spl-full-scale` pela diferença.
 
 | Tecla | Ação |
 | --- | --- |

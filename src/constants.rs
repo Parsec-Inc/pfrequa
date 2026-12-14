@@ -37,6 +37,19 @@ pub const WARM_DB: f32 = -30.0;
 /// Nomes das notas a partir de dó.
 pub const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
+/// dB SPL padrão que o fone produz com o sinal no máximo e o volume em 100%.
+pub const DEFAULT_SPL_FULL_SCALE: f32 = 100.0;
+/// Tempo para a estimativa de escuta acompanhar uma mudança.
+pub const LOUDNESS_TIME_CONSTANT: f32 = 0.5;
+/// Acima deste nível a escuta fica vermelha e marcada como alta.
+pub const LOUD_SPL: f32 = 85.0;
+/// Acima deste nível a escuta fica amarela.
+pub const MODERATE_SPL: f32 = 70.0;
+/// Intervalo entre leituras do volume do sistema.
+pub const VOLUME_POLL: Duration = Duration::from_secs(1);
+/// Expoente da escala cúbica de volume do PipeWire.
+pub const VOLUME_CURVE_EXPONENT: f32 = 3.0;
+
 /// Frequência inicial do cursor.
 pub const DEFAULT_CURSOR_HZ: f32 = 440.0;
 /// Passo fino do cursor, em Hz.

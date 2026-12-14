@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 use super::app::{App, Focus};
 use crate::constants::{
     ACCENT, APP_NAME, BAD, CURSOR_BG, DB_TICK_STEP, EQ_BANDS, EQ_LABEL_WIDTH, EQ_MAX_DB, EQ_PANEL_WIDTH, FLOOR_DB, GUTTER, HEADER_HEIGHT,
-    HOT_DB, HZ_TICKS, MUTED, OK, WARM_DB, WARN,
+    HOT_DB, HZ_TICKS, LOUD_SPL, MODERATE_SPL, MUTED, OK, WARM_DB, WARN,
 };
 use crate::{note, spectrum};
 
@@ -30,6 +30,19 @@ fn pane_block(title: &str, focused: bool) -> Block<'static> {
 /// Frequência com a nota mais próxima e o nível.
 fn reading(hz: f32, db: f32) -> String {
     format!("{hz:8.1} Hz  {:<4} {db:6.1} dBFS", note::name(hz))
+}
+
+/// Estimativa do que chega ao ouvido, com cor pelo risco.
+fn listening(app: &App) -> Span<'static> {
+    match app.listening_spl() {
+        None => Span::styled("escuta: lendo o volume…", Style::new().fg(MUTED)),
+        Some(spl) if !spl.is_finite() || app.loudness_db <= FLOOR_DB => Span::styled("escuta: silêncio", Style::new().fg(MUTED)),
+        Some(spl) if spl > LOUD_SPL => Span::styled(format!("escuta ≈ {spl:.0} dB SPL (estimativa) alto"), Style::new().fg(BAD).bold()),
+        Some(spl) => {
+            let color = if spl > MODERATE_SPL { WARN } else { OK };
+            Span::styled(format!("escuta ≈ {spl:.0} dB SPL (estimativa)"), Style::new().fg(color))
+        }
+    }
 }
 
 fn level_color(db: f32) -> Color {
@@ -63,7 +76,7 @@ fn draw_spectrum(frame: &mut Frame, area: Rect, app: &mut App) {
     };
     let cursor_db = spectrum::level_at(&app.spectrum, app.cursor_hz);
     let lines = vec![
-        Line::from(vec![Span::styled("pico   ", Style::new().fg(MUTED)), peak]),
+        Line::from(vec![Span::styled("pico   ", Style::new().fg(MUTED)), peak, Span::raw("   "), listening(app)]),
         Line::from(vec![
             Span::styled("cursor ", Style::new().fg(MUTED)),
             Span::raw(reading(app.cursor_hz, cursor_db)),

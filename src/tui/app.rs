@@ -5,12 +5,14 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 use ratatui::layout::{Position, Rect};
 
 use crate::constants::{
-    DECAY_DB_PER_SEC, DEFAULT_CURSOR_HZ, EQ_BANDS, EQ_MAX_DB, EQ_STEP_DB, FFT_SIZE, FINE_STEP_HZ, FLOOR_DB, MAX_HZ,
+    DECAY_DB_PER_SEC, DEFAULT_CURSOR_HZ, LOUDNESS_TIME_CONSTANT, EQ_BANDS, EQ_MAX_DB, EQ_STEP_DB, FFT_SIZE, FINE_STEP_HZ, FLOOR_DB, MAX_HZ,
     MAX_INPUT_CHARS, MIN_HZ, SEMITONE, TONE_DEFAULT_DB, TONE_MAX_DB, TONE_MIN_DB, TONE_STEP_DB,
 };
+use crate::capture::Frame;
 use crate::eq::{self, Equalizer};
 use crate::spectrum;
 use crate::tone::Tone;
+use crate::volume;
 
 /// Painel com o foco do teclado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,12 +23,18 @@ pub enum Focus {
 
 /// Estado da interface.
 pub struct App {
-    frames: Receiver<Vec<f32>>,
+    frames: Receiver<Frame>,
+    volumes: Receiver<f32>,
     last_tick: Instant,
     /// dBFS por bin, com queda suave.
     pub spectrum: Vec<f32>,
     /// Frequência e nível mais altos do último quadro.
     pub peak: Option<(f32, f32)>,
+    /// Nível médio do som, suavizado, em dBFS.
+    pub loudness_db: f32,
+    /// Volume da saída padrão em dB, quando já lido.
+    pub volume_db: Option<f32>,
+    pub spl_full_scale: f32,
     pub cursor_hz: f32,
     pub tone: Option<Tone>,
     pub tone_db: f32,
@@ -46,13 +54,17 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(frames: Receiver<Vec<f32>>) -> Self {
+    pub fn new(frames: Receiver<Frame>, spl_full_scale: f32) -> Self {
         let gains = eq::load_gains();
         Self {
             frames,
+            volumes: volume::watch(),
             last_tick: Instant::now(),
             spectrum: vec![FLOOR_DB; FFT_SIZE / 2 + 1],
             peak: None,
+            loudness_db: FLOOR_DB,
+            volume_db: None,
+            spl_full_scale,
             cursor_hz: DEFAULT_CURSOR_HZ,
             tone: None,
             tone_db: TONE_DEFAULT_DB,
@@ -71,7 +83,8 @@ impl App {
 
     /// Junta o espectro mais novo e deixa as barras caírem com o tempo.
     pub fn tick(&mut self) {
-        let decay = DECAY_DB_PER_SEC * self.last_tick.elapsed().as_secs_f32();
+        let elapsed = self.last_tick.elapsed().as_secs_f32();
+        let decay = DECAY_DB_PER_SEC * elapsed;
         self.last_tick = Instant::now();
         let mut newest = None;
         loop {
@@ -88,10 +101,15 @@ impl App {
             *level = (*level - decay).max(FLOOR_DB);
         }
         if let Some(frame) = newest {
-            self.peak = Some(spectrum::peak(&frame));
-            for (shown, level) in self.spectrum.iter_mut().zip(frame) {
+            self.peak = Some(spectrum::peak(&frame.spectrum));
+            for (shown, level) in self.spectrum.iter_mut().zip(frame.spectrum) {
                 *shown = shown.max(level);
             }
+            let follow = 1.0 - (-elapsed / LOUDNESS_TIME_CONSTANT).exp();
+            self.loudness_db += (frame.rms_db.max(FLOOR_DB) - self.loudness_db) * follow;
+        }
+        if let Some(volume_db) = self.volumes.try_iter().last() {
+            self.volume_db = Some(volume_db);
         }
         if let Ok(error) = self.equalizer.errors.try_recv() {
             self.error = Some(error);
@@ -159,6 +177,11 @@ impl App {
             self.focus = Focus::Spectrum;
             self.set_cursor(spectrum::hz_at_col(mouse.column - self.bars.x, self.bars.width));
         }
+    }
+
+    /// Estimativa do nível no ouvido, em dB SPL, quando o volume já é conhecido.
+    pub fn listening_spl(&self) -> Option<f32> {
+        self.volume_db.map(|volume_db| self.spl_full_scale + self.loudness_db + volume_db)
     }
 
     fn set_cursor(&mut self, hz: f32) {

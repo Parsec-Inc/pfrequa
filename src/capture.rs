@@ -6,10 +6,18 @@ use anyhow::{Context, Result};
 
 use crate::constants::{FFT_SIZE, HOP, SAMPLE_BYTES};
 use crate::spectrum::Analyzer;
-use crate::utils::pulse_command;
+use crate::utils::{gain_to_db, pulse_command};
 
-/// Começa a capturar o que a saída padrão toca; cada espectro novo (dBFS por bin) chega pelo canal.
-pub fn start() -> Result<Receiver<Vec<f32>>> {
+/// Análise de um trecho do áudio.
+pub struct Frame {
+    /// dBFS por bin.
+    pub spectrum: Vec<f32>,
+    /// Nível médio (RMS) do trecho, em dBFS.
+    pub rms_db: f32,
+}
+
+/// Começa a capturar o que a saída padrão toca; cada análise nova chega pelo canal.
+pub fn start() -> Result<Receiver<Frame>> {
     // @DEFAULT_MONITOR@ acompanha a saída padrão, Bluetooth incluído; com o equalizador ligado, o WirePlumber pega a entrada dele.
     let mut child = pulse_command("parec")
         .args(["-d", "@DEFAULT_MONITOR@"])
@@ -27,7 +35,8 @@ pub fn start() -> Result<Receiver<Vec<f32>>> {
             for (slot, raw) in window[FFT_SIZE - HOP..].iter_mut().zip(bytes.chunks_exact(SAMPLE_BYTES)) {
                 *slot = f32::from_le_bytes(raw.try_into().expect("chunks_exact dá pedaços do tamanho da amostra"));
             }
-            if sender.send(analyzer.spectrum(&window)).is_err() {
+            let rms = (window.iter().map(|sample| sample * sample).sum::<f32>() / FFT_SIZE as f32).sqrt();
+            if sender.send(Frame { spectrum: analyzer.spectrum(&window), rms_db: gain_to_db(rms) }).is_err() {
                 break;
             }
         }
