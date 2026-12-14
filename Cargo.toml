@@ -1,0 +1,15 @@
+[package]
+name = "pfrequa"
+version = "0.1.0"
+edition = "2024"
+description = "Espectro ao vivo do som do PC, gerador de tom e equalizador do sistema"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+ratatui = "0.29"
+rustfft = "6"
+
+[profile.release]
+strip = true
+lto = true

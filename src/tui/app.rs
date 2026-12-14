@@ -1,0 +1,187 @@
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Instant;
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+
+use crate::constants::{
+    DECAY_DB_PER_SEC, DEFAULT_CURSOR_HZ, EQ_BANDS, EQ_MAX_DB, EQ_STEP_DB, FFT_SIZE, FINE_STEP_HZ, FLOOR_DB, MAX_HZ,
+    MAX_INPUT_CHARS, MIN_HZ, SEMITONE, TONE_DEFAULT_DB, TONE_MAX_DB, TONE_MIN_DB, TONE_STEP_DB,
+};
+use crate::eq::{self, Equalizer};
+use crate::spectrum;
+use crate::tone::Tone;
+
+/// Painel com o foco do teclado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Spectrum,
+    Eq,
+}
+
+/// Estado da interface.
+pub struct App {
+    frames: Receiver<Vec<f32>>,
+    last_tick: Instant,
+    /// dBFS por bin, com queda suave.
+    pub spectrum: Vec<f32>,
+    /// Frequência e nível mais altos do último quadro.
+    pub peak: Option<(f32, f32)>,
+    pub cursor_hz: f32,
+    pub tone: Option<Tone>,
+    pub tone_db: f32,
+    pub gains: Vec<f32>,
+    pub band: usize,
+    pub eq_on: bool,
+    equalizer: Equalizer,
+    pub focus: Focus,
+    /// Frequência sendo digitada.
+    pub input: Option<String>,
+    pub error: Option<String>,
+    pub quit: bool,
+    /// Área das barras no último desenho, para o mouse.
+    pub bars: Rect,
+}
+
+impl App {
+    pub fn new(frames: Receiver<Vec<f32>>) -> Self {
+        let (gains, eq_on) = (eq::load_gains(), eq::is_enabled());
+        Self {
+            frames,
+            last_tick: Instant::now(),
+            spectrum: vec![FLOOR_DB; FFT_SIZE / 2 + 1],
+            peak: None,
+            cursor_hz: DEFAULT_CURSOR_HZ,
+            tone: None,
+            tone_db: TONE_DEFAULT_DB,
+            equalizer: Equalizer::spawn(eq_on, gains.clone()),
+            gains,
+            band: 0,
+            eq_on,
+            focus: Focus::Spectrum,
+            input: None,
+            error: None,
+            quit: false,
+            bars: Rect::default(),
+        }
+    }
+
+    /// Junta o espectro mais novo e deixa as barras caírem com o tempo.
+    pub fn tick(&mut self) {
+        let decay = DECAY_DB_PER_SEC * self.last_tick.elapsed().as_secs_f32();
+        self.last_tick = Instant::now();
+        let mut newest = None;
+        loop {
+            match self.frames.try_recv() {
+                Ok(frame) => newest = Some(frame),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.error.get_or_insert_with(|| "a captura do áudio parou".into());
+                    break;
+                }
+            }
+        }
+        for level in &mut self.spectrum {
+            *level = (*level - decay).max(FLOOR_DB);
+        }
+        if let Some(frame) = newest {
+            self.peak = Some(spectrum::peak(&frame));
+            for (shown, level) in self.spectrum.iter_mut().zip(frame) {
+                *shown = shown.max(level);
+            }
+        }
+        if let Ok(error) = self.equalizer.errors.try_recv() {
+            self.error = Some(error);
+        }
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) {
+        self.error = None;
+        if self.input.is_some() {
+            self.on_input_key(key.code);
+            return;
+        }
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        match (self.focus, key.code) {
+            (_, KeyCode::Char('c')) if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            (_, KeyCode::Char('q') | KeyCode::Esc) => self.quit = true,
+            (_, KeyCode::Tab | KeyCode::BackTab) => {
+                self.focus = if self.focus == Focus::Spectrum { Focus::Eq } else { Focus::Spectrum }
+            }
+            (_, KeyCode::Char('t')) => self.toggle_tone(),
+            (_, KeyCode::Char('f')) => self.input = Some(String::new()),
+            (_, KeyCode::Char('e')) => self.toggle_eq(),
+            (_, KeyCode::Char('+' | '=')) => self.change_tone_db(TONE_STEP_DB),
+            (_, KeyCode::Char('-')) => self.change_tone_db(-TONE_STEP_DB),
+            (Focus::Spectrum, KeyCode::Left) => self.set_cursor(if shift { self.cursor_hz - FINE_STEP_HZ } else { self.cursor_hz / SEMITONE }),
+            (Focus::Spectrum, KeyCode::Right) => self.set_cursor(if shift { self.cursor_hz + FINE_STEP_HZ } else { self.cursor_hz * SEMITONE }),
+            (Focus::Eq, KeyCode::Up) => self.band = self.band.saturating_sub(1),
+            (Focus::Eq, KeyCode::Down) => self.band = (self.band + 1).min(EQ_BANDS.len() - 1),
+            (Focus::Eq, KeyCode::Left) => self.set_gain(self.gains[self.band] - EQ_STEP_DB),
+            (Focus::Eq, KeyCode::Right) => self.set_gain(self.gains[self.band] + EQ_STEP_DB),
+            (Focus::Eq, KeyCode::Char('0')) => self.set_gain(0.0),
+            _ => {}
+        }
+    }
+
+    fn on_input_key(&mut self, code: KeyCode) {
+        let Some(input) = &mut self.input else { return };
+        match code {
+            KeyCode::Char(c) if (c.is_ascii_digit() || c == '.') && input.len() < MAX_INPUT_CHARS => input.push(c),
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Enter => {
+                match input.parse::<f32>() {
+                    Ok(hz) if (MIN_HZ..=MAX_HZ).contains(&hz) => self.set_cursor(hz),
+                    _ => self.error = Some(format!("frequência inválida: use de {MIN_HZ} a {MAX_HZ} Hz")),
+                }
+                self.input = None;
+            }
+            KeyCode::Esc => self.input = None,
+            _ => {}
+        }
+    }
+
+    pub fn on_mouse(&mut self, mouse: MouseEvent) {
+        let pressed = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left));
+        if pressed && self.bars.contains(Position::new(mouse.column, mouse.row)) {
+            self.focus = Focus::Spectrum;
+            self.set_cursor(spectrum::hz_at_col(mouse.column - self.bars.x, self.bars.width));
+        }
+    }
+
+    fn set_cursor(&mut self, hz: f32) {
+        self.cursor_hz = hz.clamp(MIN_HZ, MAX_HZ);
+        if let Some(tone) = &self.tone {
+            tone.set_hz(self.cursor_hz);
+        }
+    }
+
+    fn toggle_tone(&mut self) {
+        // Descartar o tom faz o fade de saída.
+        if self.tone.take().is_none() {
+            match Tone::start(self.cursor_hz, self.tone_db) {
+                Ok(tone) => self.tone = Some(tone),
+                Err(error) => self.error = Some(format!("{error:#}")),
+            }
+        }
+    }
+
+    fn change_tone_db(&mut self, delta: f32) {
+        self.tone_db = (self.tone_db + delta).clamp(TONE_MIN_DB, TONE_MAX_DB);
+        if let Some(tone) = &self.tone {
+            tone.set_db(self.tone_db);
+        }
+    }
+
+    fn set_gain(&mut self, gain: f32) {
+        self.gains[self.band] = gain.clamp(-EQ_MAX_DB, EQ_MAX_DB);
+        self.equalizer.set_gains(&self.gains);
+    }
+
+    fn toggle_eq(&mut self) {
+        self.eq_on = !self.eq_on;
+        self.equalizer.set_enabled(self.eq_on);
+    }
+}
