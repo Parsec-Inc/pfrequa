@@ -2,8 +2,8 @@
 
 Mostra ao vivo quais frequências o PC está tocando (todo o som, inclusive no fone Bluetooth), toca um tom em qualquer frequência e equaliza o som do sistema inteiro.
 
-- **Espectro** de 20 Hz a 20 kHz, com escala em dB, a frequência mais alta do momento, a nota mais próxima e o nível.
-- **Cursor**: mostra o nível exato (dB) de uma frequência. Com `t`, toca um tom nela pela saída padrão.
+- **Espectro** de 20 Hz a 20 kHz, com escala em dBFS (0 é o máximo do sinal digital), a frequência mais alta do momento, a nota mais próxima e o nível.
+- **Cursor**: mostra o nível exato (dBFS) de uma frequência. Com `t`, toca um tom nela pela saída padrão.
 - **Equalizador** de 10 bandas (31 Hz a 16 kHz, ±12 dB) para todo o PC. Fica ligado com o pfrequa fechado e depois de reiniciar.
 
 ## Uso

@@ -29,7 +29,7 @@ fn pane_block(title: &str, focused: bool) -> Block<'static> {
 
 /// Frequência com a nota mais próxima e o nível.
 fn reading(hz: f32, db: f32) -> String {
-    format!("{hz:8.1} Hz  {:<4} {db:6.1} dB", note::name(hz))
+    format!("{hz:8.1} Hz  {:<4} {db:6.1} dBFS", note::name(hz))
 }
 
 fn level_color(db: f32) -> Color {
@@ -57,9 +57,9 @@ fn draw_spectrum(frame: &mut Frame, area: Rect, app: &mut App) {
         _ => Span::styled("silêncio", Style::new().fg(MUTED)),
     };
     let tone = if app.tone.is_some() {
-        Span::styled(format!("tom ligado {:.0} dB", app.tone_db), Style::new().fg(OK).bold())
+        Span::styled(format!("tom ligado {:.0} dBFS", app.tone_db), Style::new().fg(OK).bold())
     } else {
-        Span::styled(format!("tom desligado ({:.0} dB)", app.tone_db), Style::new().fg(MUTED))
+        Span::styled(format!("tom desligado ({:.0} dBFS)", app.tone_db), Style::new().fg(MUTED))
     };
     let cursor_db = spectrum::level_at(&app.spectrum, app.cursor_hz);
     let lines = vec![
