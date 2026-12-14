@@ -82,10 +82,22 @@ pub const TONE_RAMP: f32 = 0.002;
 /// Ganho abaixo do qual o tom é considerado mudo.
 pub const TONE_SILENT: f32 = 1e-4;
 
-/// Centro de cada banda do equalizador, em Hz.
-pub const EQ_BANDS: [f32; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0];
-/// Q das bandas do equalizador.
+/// Centro de cada banda fixa do equalizador, em Hz.
+pub const EQ_BANDS: [f32; 11] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0, 20_000.0];
+/// Bandas do formato antigo do arquivo, que só tinha um ganho por linha.
+pub const EQ_LEGACY_BANDS: usize = 10;
+/// Máximo de bandas, fixas e extras.
+pub const EQ_MAX_BANDS: usize = 24;
+/// Q inicial das bandas.
 pub const EQ_Q: f32 = 1.41;
+/// Menor Q (banda mais larga).
+pub const EQ_MIN_Q: f32 = 0.3;
+/// Maior Q (banda mais estreita).
+pub const EQ_MAX_Q: f32 = 30.0;
+/// Fator do Q a cada passo de largura.
+pub const EQ_Q_STEP: f32 = 1.25;
+/// Distância em Hz abaixo da qual duas bandas são a mesma.
+pub const EQ_SAME_BAND_HZ: f32 = 0.5;
 /// Ganho máximo de uma banda, em dB (para cima e para baixo).
 pub const EQ_MAX_DB: f32 = 12.0;
 /// Passo do ganho de uma banda, em dB.
@@ -94,14 +106,16 @@ pub const EQ_STEP_DB: f32 = 1.0;
 pub const EQ_NODE: &str = "pfrequa_eq";
 /// Arquivo de configuração do equalizador no filter-chain.
 pub const EQ_CONF: &str = "pfrequa-eq.conf";
-/// Arquivo com os ganhos do equalizador.
+/// Arquivo com as bandas do equalizador.
 pub const EQ_GAINS_FILE: &str = "gains";
 /// Serviço de usuário do PipeWire que carrega o equalizador.
 pub const EQ_SERVICE: &str = "filter-chain.service";
 /// Largura do painel do equalizador.
-pub const EQ_PANEL_WIDTH: u16 = 38;
+pub const EQ_PANEL_WIDTH: u16 = 40;
 /// Colunas de cada linha do equalizador fora a barra.
-pub const EQ_LABEL_WIDTH: usize = 17;
+pub const EQ_LABEL_WIDTH: usize = 18;
+/// Linhas de texto abaixo das bandas.
+pub const EQ_INFO_HEIGHT: u16 = 4;
 
 /// Intervalo entre quadros.
 pub const FRAME: Duration = Duration::from_millis(16);

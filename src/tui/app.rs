@@ -5,11 +5,11 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 use ratatui::layout::{Position, Rect};
 
 use crate::constants::{
-    DECAY_DB_PER_SEC, DEFAULT_CURSOR_HZ, LOUDNESS_TIME_CONSTANT, EQ_BANDS, EQ_MAX_DB, EQ_STEP_DB, FFT_SIZE, FINE_STEP_HZ, FLOOR_DB, MAX_HZ,
+    DECAY_DB_PER_SEC, DEFAULT_CURSOR_HZ, EQ_MAX_BANDS, EQ_MAX_DB, EQ_MAX_Q, EQ_MIN_Q, EQ_Q_STEP, EQ_STEP_DB, LOUDNESS_TIME_CONSTANT, FFT_SIZE, FINE_STEP_HZ, FLOOR_DB, MAX_HZ,
     MAX_INPUT_CHARS, MIN_HZ, SEMITONE, TONE_DEFAULT_DB, TONE_MAX_DB, TONE_MIN_DB, TONE_STEP_DB,
 };
 use crate::capture::Frame;
-use crate::eq::{self, Equalizer};
+use crate::eq::{self, Band, Equalizer};
 use crate::spectrum;
 use crate::tone::Tone;
 use crate::volume;
@@ -38,7 +38,8 @@ pub struct App {
     pub cursor_hz: f32,
     pub tone: Option<Tone>,
     pub tone_db: f32,
-    pub gains: Vec<f32>,
+    pub bands: Vec<Band>,
+    /// Banda selecionada no equalizador.
     pub band: usize,
     pub eq_on: bool,
     /// Liga/desliga pedido e ainda não visto no disco.
@@ -55,7 +56,7 @@ pub struct App {
 
 impl App {
     pub fn new(frames: Receiver<Frame>, spl_full_scale: f32) -> Self {
-        let gains = eq::load_gains();
+        let bands = eq::load_bands();
         Self {
             frames,
             volumes: volume::watch(),
@@ -68,8 +69,8 @@ impl App {
             cursor_hz: DEFAULT_CURSOR_HZ,
             tone: None,
             tone_db: TONE_DEFAULT_DB,
-            equalizer: Equalizer::spawn(gains.clone()),
-            gains,
+            equalizer: Equalizer::spawn(bands.clone()),
+            bands,
             band: 0,
             eq_on: eq::is_enabled(),
             eq_pending: false,
@@ -144,10 +145,13 @@ impl App {
             (Focus::Spectrum, KeyCode::Left) => self.set_cursor(if shift { self.cursor_hz - FINE_STEP_HZ } else { self.cursor_hz / SEMITONE }),
             (Focus::Spectrum, KeyCode::Right) => self.set_cursor(if shift { self.cursor_hz + FINE_STEP_HZ } else { self.cursor_hz * SEMITONE }),
             (Focus::Eq, KeyCode::Up) => self.band = self.band.saturating_sub(1),
-            (Focus::Eq, KeyCode::Down) => self.band = (self.band + 1).min(EQ_BANDS.len() - 1),
-            (Focus::Eq, KeyCode::Left) => self.set_gain(self.gains[self.band] - EQ_STEP_DB),
-            (Focus::Eq, KeyCode::Right) => self.set_gain(self.gains[self.band] + EQ_STEP_DB),
-            (Focus::Eq, KeyCode::Char('0')) => self.set_gain(0.0),
+            (Focus::Eq, KeyCode::Down) => self.band = (self.band + 1).min(self.bands.len() - 1),
+            (Focus::Eq, KeyCode::Left) => self.edit_band(|band| band.gain = (band.gain - EQ_STEP_DB).max(-EQ_MAX_DB)),
+            (Focus::Eq, KeyCode::Right) => self.edit_band(|band| band.gain = (band.gain + EQ_STEP_DB).min(EQ_MAX_DB)),
+            (Focus::Eq, KeyCode::Char('0')) => self.edit_band(|band| band.gain = 0.0),
+            (Focus::Eq, KeyCode::Char('[')) => self.edit_band(|band| band.q = (band.q / EQ_Q_STEP).max(EQ_MIN_Q)),
+            (Focus::Eq, KeyCode::Char(']')) => self.edit_band(|band| band.q = (band.q * EQ_Q_STEP).min(EQ_MAX_Q)),
+            (Focus::Eq, KeyCode::Char('x') | KeyCode::Delete) => self.remove_band(),
             _ => {}
         }
     }
@@ -161,7 +165,13 @@ impl App {
             }
             KeyCode::Enter => {
                 match input.parse::<f32>() {
-                    Ok(hz) if (MIN_HZ..=MAX_HZ).contains(&hz) => self.set_cursor(hz),
+                    Ok(hz) if (MIN_HZ..=MAX_HZ).contains(&hz) => {
+                        if self.focus == Focus::Eq {
+                            self.add_band(hz)
+                        } else {
+                            self.set_cursor(hz)
+                        }
+                    }
                     _ => self.error = Some(format!("frequência inválida: use de {MIN_HZ} a {MAX_HZ} Hz")),
                 }
                 self.input = None;
@@ -208,9 +218,36 @@ impl App {
         }
     }
 
-    fn set_gain(&mut self, gain: f32) {
-        self.gains[self.band] = gain.clamp(-EQ_MAX_DB, EQ_MAX_DB);
-        self.equalizer.set_gains(&self.gains);
+    fn edit_band(&mut self, edit: impl FnOnce(&mut Band)) {
+        let before = self.bands[self.band];
+        edit(&mut self.bands[self.band]);
+        if self.bands[self.band] != before {
+            self.equalizer.set_bands(&self.bands);
+        }
+    }
+
+    /// Seleciona a banda em `hz`, criando-a se não existir.
+    fn add_band(&mut self, hz: f32) {
+        let count = self.bands.len();
+        match eq::add_band(&mut self.bands, hz) {
+            Some(index) => {
+                self.band = index;
+                if self.bands.len() != count {
+                    self.equalizer.set_bands(&self.bands);
+                }
+            }
+            None => self.error = Some(format!("o equalizador já tem {EQ_MAX_BANDS} bandas; apague uma extra com x")),
+        }
+    }
+
+    fn remove_band(&mut self) {
+        if self.bands[self.band].is_fixed() {
+            self.error = Some("as bandas fixas não podem ser apagadas; 0 zera o ganho".into());
+            return;
+        }
+        self.bands.remove(self.band);
+        self.band = self.band.min(self.bands.len() - 1);
+        self.equalizer.set_bands(&self.bands);
     }
 
     fn toggle_eq(&mut self) {

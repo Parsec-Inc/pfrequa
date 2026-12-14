@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 
 use super::app::{App, Focus};
 use crate::constants::{
-    ACCENT, APP_NAME, BAD, CURSOR_BG, DB_TICK_STEP, EQ_BANDS, EQ_LABEL_WIDTH, EQ_MAX_DB, EQ_PANEL_WIDTH, FLOOR_DB, GUTTER, HEADER_HEIGHT,
+    ACCENT, APP_NAME, BAD, CURSOR_BG, DB_TICK_STEP, EQ_INFO_HEIGHT, EQ_LABEL_WIDTH, EQ_MAX_DB, EQ_PANEL_WIDTH, FLOOR_DB, GUTTER, HEADER_HEIGHT,
     HOT_DB, HZ_TICKS, LOUD_SPL, MODERATE_SPL, MUTED, OK, WARM_DB, WARN,
 };
 use crate::{note, spectrum};
@@ -95,7 +95,7 @@ fn draw_spectrum(frame: &mut Frame, area: Rect, app: &mut App) {
 
     let hint = match (&app.input, &app.error) {
         (Some(input), _) => Line::from(vec![
-            Span::styled("frequência (Hz): ", Style::new().fg(ACCENT)),
+            Span::styled(if app.focus == Focus::Eq { "nova banda (Hz): " } else { "frequência (Hz): " }, Style::new().fg(ACCENT)),
             Span::raw(format!("{input}▏")),
             Span::styled("   Enter confirma · Esc cancela", Style::new().fg(MUTED)),
         ]),
@@ -103,7 +103,7 @@ fn draw_spectrum(frame: &mut Frame, area: Rect, app: &mut App) {
         (None, None) if app.focus == Focus::Spectrum => {
             Line::styled("←/→ cursor (Shift 1 Hz) · f digita Hz · t tom · +/- volume · Tab EQ · q sair", Style::new().fg(MUTED))
         }
-        (None, None) => Line::styled("↑/↓ banda · ←/→ ganho · 0 zera · e liga/desliga · Tab espectro · q sair", Style::new().fg(MUTED)),
+        (None, None) => Line::styled("↑/↓ banda · ←/→ ganho · [/] largura · 0 zera · f nova · x apaga · e liga · Tab espectro · q sair", Style::new().fg(MUTED)),
     };
     frame.render_widget(Paragraph::new(hint), footer);
 }
@@ -147,7 +147,9 @@ fn draw_bars(buffer: &mut Buffer, area: Rect, app: &App) {
 
 /// Rótulo curto de uma frequência.
 fn hz_label(hz: f32) -> String {
-    if hz >= 1000.0 { format!("{}k", hz / 1000.0) } else { format!("{hz}") }
+    let (value, suffix) = if hz >= 1000.0 { (hz / 1000.0, "k") } else { (hz, "") };
+    let text = format!("{value:.1}");
+    format!("{}{suffix}", text.strip_suffix(".0").unwrap_or(&text))
 }
 
 /// Rótulos de frequência sob as barras, sem se sobrepor; o último encosta na borda direita.
@@ -179,27 +181,41 @@ fn draw_eq(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let slider_width = (inner.width as usize).saturating_sub(EQ_LABEL_WIDTH);
-    let mut lines: Vec<Line> = EQ_BANDS
+    let [list, info] = Layout::vertical([Constraint::Min(1), Constraint::Length(EQ_INFO_HEIGHT)]).areas(inner);
+
+    let slider_width = (list.width as usize).saturating_sub(EQ_LABEL_WIDTH);
+    let lines: Vec<Line> = app
+        .bands
         .iter()
-        .zip(&app.gains)
         .enumerate()
-        .map(|(i, (&hz, &gain))| {
-            let style = match (focused && i == app.band, gain != 0.0) {
+        .map(|(i, band)| {
+            let style = match (focused && i == app.band, band.gain != 0.0) {
                 (true, _) => Style::new().fg(ACCENT).bold(),
                 (false, true) => Style::new(),
                 (false, false) => Style::new().fg(MUTED),
             };
-            Line::styled(format!("{:>5} Hz {} {gain:+5.1}", hz_label(hz), slider(gain, slider_width)), style)
+            let mark = if band.is_fixed() { ' ' } else { '*' };
+            Line::styled(format!("{mark}{:>6} Hz {} {:+5.1}", hz_label(band.hz), slider(band.gain, slider_width), band.gain), style)
         })
         .collect();
-    lines.push(Line::raw(""));
-    lines.push(if app.eq_on {
-        Line::styled("vale para todo o som do PC, mesmo com o pfrequa fechado. e desliga.", Style::new().fg(OK))
-    } else {
-        Line::styled("desligado: os ganhos ficam salvos. e liga para todo o PC.", Style::new().fg(MUTED))
-    });
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    // Rola a lista para a banda selecionada sempre aparecer.
+    let scroll = (app.band + 1).saturating_sub(list.height as usize) as u16;
+    frame.render_widget(Paragraph::new(lines).scroll((scroll, 0)), list);
+
+    let selected = app.bands[app.band];
+    let kind = if selected.is_fixed() { "fixa" } else { "extra (*; x apaga)" };
+    let text = vec![
+        Line::styled(
+            format!("{:.1} Hz · Q {:.2} · {:.2} oitava · {kind}", selected.hz, selected.q, selected.octaves()),
+            Style::new().fg(if focused { ACCENT } else { MUTED }),
+        ),
+        if app.eq_on {
+            Line::styled("vale para todo o som do PC, mesmo com o pfrequa fechado. e desliga.", Style::new().fg(OK))
+        } else {
+            Line::styled("desligado: as bandas ficam salvas. e liga para todo o PC.", Style::new().fg(MUTED))
+        },
+    ];
+    frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), info);
 }
 
 #[cfg(test)]
@@ -226,5 +242,7 @@ mod tests {
     fn labels_hz() {
         assert_eq!(hz_label(16_000.0), "16k");
         assert_eq!(hz_label(31.0), "31");
+        assert_eq!(hz_label(466.2), "466.2");
+        assert_eq!(hz_label(1250.0), "1.2k");
     }
 }
